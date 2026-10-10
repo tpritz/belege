@@ -106,7 +106,9 @@ const kamera = {
 // ---------- aktueller Beleg ----------
 let beleg = null; // { seiten: [{blob,w,h,url}], pdf: Blob|null, format: "pdf"|"foto", ki: {...}|null, kiLaeuft }
 
-function neuerBeleg() { beleg = { seiten: [], pdf: null, pdfName: "", format: "pdf", ki: null }; }
+// zwecke: was mit dem Beleg passieren soll (bezahlen, antworten, steuer, reisekosten), mail: Vorschlag aus dem Postfach
+function neuerBeleg() { beleg = { seiten: [], pdf: null, pdfName: "", format: "pdf", ki: null, zwecke: [], frist: "", mail: null }; }
+function istXml(file) { return /xml/.test(file.type) || /\.xml$/i.test(file.name || ""); }
 
 async function dateienHinzufuegen(files) {
   if (!files || !files.length) return;
@@ -115,7 +117,7 @@ async function dateienHinzufuegen(files) {
   zeichneBeleg(); zeige("vBeleg");
   try {
     for (const file of files) {
-      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name) || istXml(file)) {
         beleg.pdf = file; beleg.pdfName = file.name; beleg.seiten = []; beleg.format = "pdf";
       } else {
         // manche Kamera-Apps liefern keinen Dateityp mit, daher alles andere als Bild behandeln
@@ -139,8 +141,9 @@ async function dateienHinzufuegen(files) {
 
 function zeichneBeleg() {
   const th = $("thumbs"); th.innerHTML = "";
-  if (beleg.pdf) {
-    const d = document.createElement("div"); d.className = "pdfbadge"; d.textContent = "PDF"; th.appendChild(d);
+  if (beleg.pdf || beleg.mail) {
+    const d = document.createElement("div"); d.className = "pdfbadge";
+    d.textContent = beleg.mail ? "MAIL" : istXml(beleg.pdf) ? "XML" : "PDF"; th.appendChild(d);
   }
   beleg.seiten.forEach((s, i) => {
     const w = document.createElement("div"); w.className = "t";
@@ -150,9 +153,20 @@ function zeichneBeleg() {
       if (!beleg.seiten.length && !beleg.pdf) { neuerBeleg(); zeige("vStart"); return; } zeichneBeleg(); };
     w.append(img, x); th.appendChild(w);
   });
-  $("btnSeite").classList.toggle("hidden", !!beleg.pdf);
+  $("btnSeite").classList.toggle("hidden", !!(beleg.pdf || beleg.mail));
   const fotoBtn = $("formatSeg").querySelector('[data-f="foto"]');
-  $("formatSeg").classList.toggle("hidden", !!beleg.pdf);
+  $("formatSeg").classList.toggle("hidden", !!(beleg.pdf || beleg.mail));
+  $("btnVerwerfen").textContent = beleg.mail ? "Kein Beleg, verwerfen" : "Verwerfen";
+  const mi = $("mailInfo");
+  mi.classList.toggle("hidden", !beleg.mail);
+  if (beleg.mail) {
+    const m = (beleg.mail.meta && beleg.mail.meta.mail) || {};
+    mi.innerHTML = "";
+    mi.append(document.createTextNode([m.konto, m.von].filter(Boolean).join(" · ") + (m.betreff ? ": " + m.betreff : "") + "  "));
+    const a = document.createElement("a"); a.textContent = "Ansehen"; a.target = "_blank"; a.rel = "noopener";
+    a.href = "https://drive.google.com/file/d/" + encodeURIComponent(beleg.mail.id) + "/view"; mi.append(a);
+  }
+  zeichneZwecke(); zeichneFrage();
   fotoBtn.disabled = beleg.seiten.length > 1;
   fotoBtn.textContent = beleg.seiten.length > 1 ? "Foto (nur 1 Seite)" : "Foto";
   for (const b of $("formatSeg").children) b.classList.toggle("on", b.dataset.f === beleg.format);
@@ -171,6 +185,40 @@ function zeichneZiele() {
   }
 }
 
+// ---------- Was soll damit passieren? ----------
+function zeichneZwecke() {
+  const box = $("zwecke"); box.innerHTML = "";
+  for (const z of CFG.zwecke) {
+    const b = document.createElement("button");
+    b.className = "chip" + (beleg.zwecke.includes(z.id) ? " on" : ""); b.textContent = z.name;
+    b.onclick = () => {
+      beleg.zwecke = beleg.zwecke.includes(z.id) ? beleg.zwecke.filter((x) => x !== z.id) : beleg.zwecke.concat(z.id);
+      beleg.zweckeAngefasst = true;
+      zeichneZwecke();
+    };
+    box.appendChild(b);
+  }
+  const mitFrist = beleg.zwecke.includes("bezahlen") || beleg.zwecke.includes("antworten");
+  $("fristRow").classList.toggle("hidden", !mitFrist);
+  $("inFrist").value = beleg.frist || "";
+}
+function zeichneFrage() {
+  const f = beleg.ki && beleg.ki.frage;
+  $("frage").classList.toggle("hidden", !f);
+  $("frage").textContent = f ? "Rückfrage: " + f : "";
+}
+function kiUebernehmen(ki) {
+  beleg.ki = ki;
+  if (!CFG.ziele.some((z) => z.id === ki.bereich)) ki.bereich = null;
+  // hat Thorsten schon selbst gewählt, solange die KI noch las, bleibt seine Wahl stehen
+  if (!beleg.zweckeAngefasst) beleg.zwecke = (ki.zwecke || []).filter((z) => CFG.zwecke.some((x) => x.id === z));
+  if (!beleg.frist) beleg.frist = /^\d{4}-\d{2}-\d{2}$/.test(ki.frist || "") ? ki.frist : "";
+  const z = CFG.ziele.find((x) => x.id === ki.bereich);
+  $("kiText").textContent = [ki.titel || ki.haendler, ki.betrag && ki.betrag + " €", ki.datum].filter(Boolean).join(" · ") +
+    (z ? `  →  ${z.name}${ki.sicherheit === "niedrig" ? " (unsicher)" : ""}` : "");
+  zeichneBeleg();
+}
+
 // ---------- KI-Vorschlag (läuft im Google-Skript, Key liegt dort) ----------
 async function kiStarten() {
   const txt = $("kiText");
@@ -181,7 +229,7 @@ async function kiStarten() {
     let mime, data;
     if (meinBeleg.pdf) {
       if (meinBeleg.pdf.size > 8e6) { txt.textContent = "PDF zu groß für den KI-Vorschlag, bitte selbst wählen."; return; }
-      mime = "application/pdf"; data = await blobToBase64(meinBeleg.pdf);
+      mime = istXml(meinBeleg.pdf) ? "application/xml" : "application/pdf"; data = await blobToBase64(meinBeleg.pdf);
     } else {
       const klein = await skalieren(await createImageBitmap(meinBeleg.seiten[0].blob), 1400, 0.8);
       mime = "image/jpeg"; data = await blobToBase64(klein.blob);
@@ -189,27 +237,26 @@ async function kiStarten() {
     const ki = await backend.rufen({ action: "vorschlag", mime, data });
     if (beleg !== meinBeleg) return;
     if (!ki.bereich && ki.hinweis) { txt.textContent = ki.hinweis; return; }
-    if (!CFG.ziele.some((z) => z.id === ki.bereich)) ki.bereich = null;
-    meinBeleg.ki = ki;
-    const z = CFG.ziele.find((x) => x.id === ki.bereich);
-    txt.textContent = [ki.haendler, ki.betrag && ki.betrag + " €", ki.datum].filter(Boolean).join(" · ") +
-      (z ? `  →  ${z.name}${ki.sicherheit === "niedrig" ? " (unsicher)" : ""}` : "");
-    zeichneZiele();
+    kiUebernehmen(ki);
   } catch (e) {
     if (beleg === meinBeleg) txt.textContent = "Kein KI-Vorschlag (" + e.message + "). Bitte selbst wählen.";
   }
 }
 
 // ---------- Ablegen: Datei bauen, in Warteschlange, hochladen ----------
-async function dateiBauen() {
-  const ki = beleg.ki || {};
+function dateiBasis(ki) {
   const datum = /^\d{4}-\d{2}-\d{2}$/.test(ki.datum || "") ? ki.datum : heute();
   const betrag = ascii(String(ki.betrag || "").replace(/\./g, "").replace(",", "."));
-  const teile = [datum, ascii(ki.haendler), betrag && betrag + "EUR", uhrzeit()].filter(Boolean);
-  let basis = teile.join("_");
+  return [datum, ascii(ki.haendler), betrag && betrag + "EUR", uhrzeit()].filter(Boolean).join("_");
+}
+
+async function dateiBauen() {
+  const ki = beleg.ki || {};
+  let basis = dateiBasis(ki);
   if (beleg.pdf) {
-    if (!ki.haendler) basis = datum + "_" + (ascii(beleg.pdfName.replace(/\.pdf$/i, "")) || "beleg") + "_" + uhrzeit();
-    return { name: basis + ".pdf", blob: beleg.pdf };
+    const endung = istXml(beleg.pdf) ? ".xml" : ".pdf";
+    if (!ki.haendler) basis = basis.slice(0, 10) + "_" + (ascii(beleg.pdfName.replace(/\.(pdf|xml)$/i, "")) || "beleg") + "_" + uhrzeit();
+    return { name: basis + endung, blob: beleg.pdf };
   }
   if (beleg.format === "foto" && beleg.seiten.length === 1) return { name: basis + ".jpg", blob: beleg.seiten[0].blob };
   const { jsPDF } = window.jspdf;
@@ -226,11 +273,31 @@ async function dateiBauen() {
   return { name: basis + ".pdf", blob: doc.output("blob") };
 }
 
+function metaBauen(ziel) {
+  const ki = beleg.ki || {};
+  beleg.frist = $("inFrist").value || "";
+  const mitFrist = beleg.zwecke.includes("bezahlen") || beleg.zwecke.includes("antworten");
+  return { bereich: ziel.id, zwecke: beleg.zwecke, frist: mitFrist ? beleg.frist : "",
+    haendler: ki.haendler || "", titel: ki.titel || "", datum: ki.datum || "", datum_sicher: ki.datum_sicher !== false && !!ki.datum,
+    betrag: ki.betrag || "", sicherheit: ki.sicherheit || "", ki_bereich: ki.bereich || "",
+    quelle: beleg.mail ? "mail" : "handy", mail: beleg.mail ? (beleg.mail.meta || {}).mail || null : null };
+}
+
 async function ablegen(ziel) {
   for (const b of $("ziele").children) b.disabled = true;
   try {
+    const meta = metaBauen(ziel);
+    if (beleg.mail) {
+      // Vorschlag aus dem Postfach: liegt schon in Google Drive, nur noch bestätigen und einsortieren
+      const endung = (beleg.mail.name.match(/\.[A-Za-z0-9]+$/) || [".pdf"])[0];
+      const name = (meta.haendler ? dateiBasis(beleg.ki || {}) : beleg.mail.name.replace(/\.[A-Za-z0-9]+$/, "")) + endung;
+      await backend.rufen({ action: "bestaetigen", id: beleg.mail.id, ordner: ziel.ordner, name, meta });
+      const log = store.get("log", []); log.unshift({ name, ziel: ziel.name, zeit: Date.now() }); store.set("log", log.slice(0, 8));
+      neuerBeleg(); zeige("vStart"); toast("Abgelegt: " + ziel.name); zeichneStatus(); ladeVorschlaege();
+      return;
+    }
     const { name, blob } = await dateiBauen();
-    await queue.add({ ordner: ziel.ordner, ziel: ziel.name, name, blob, zeit: Date.now() });
+    await queue.add({ ordner: ziel.ordner, ziel: ziel.name, name, blob, meta, zeit: Date.now() });
     beleg.seiten.forEach((s) => URL.revokeObjectURL(s.url));
     neuerBeleg(); zeige("vStart");
     toast("Abgelegt: " + ziel.name);
@@ -275,7 +342,7 @@ async function hochladen() {
       if (!navigator.onLine) break;
       if (!backend.verbunden()) break;
       try {
-        await backend.rufen({ action: "hochladen", ordner: it.ordner, name: it.name,
+        await backend.rufen({ action: "hochladen", ordner: it.ordner, name: it.name, meta: it.meta || null,
           mime: it.blob.type || "application/pdf", data: await blobToBase64(it.blob) });
         await queue.remove(it.id);
         const log = store.get("log", []); log.unshift({ name: it.name, ziel: it.ziel, zeit: Date.now() });
@@ -318,6 +385,35 @@ const backend = {
   }
 };
 
+// ---------- Vorschläge aus den Postfächern ----------
+async function ladeVorschlaege() {
+  if (!backend.verbunden() || !navigator.onLine) return;
+  let liste;
+  try { liste = (await backend.rufen({ action: "vorschlaege" })).vorschlaege || []; } catch { return; }
+  $("mailCard").classList.toggle("hidden", !liste.length);
+  $("mailTitel").textContent = liste.length === 1 ? "1 Beleg neu aus der Mail" : liste.length + " Belege neu aus der Mail";
+  const ul = $("mailListe"); ul.innerHTML = "";
+  for (const v of liste) {
+    const m = v.meta || {}, z = CFG.ziele.find((x) => x.id === m.bereich);
+    const li = document.createElement("li");
+    const links = document.createElement("div"); links.className = "links";
+    const wer = document.createElement("div"); wer.className = "wer"; wer.textContent = m.titel || m.haendler || v.name;
+    const was = document.createElement("div"); was.className = "was";
+    was.textContent = [m.betrag && m.betrag + " €", z && z.name, (m.mail || {}).konto].filter(Boolean).join(" · ");
+    links.append(wer, was);
+    const b = document.createElement("button"); b.textContent = "Prüfen";
+    b.onclick = () => oeffneVorschlag(v);
+    li.append(links, b); ul.appendChild(li);
+  }
+}
+
+function oeffneVorschlag(v) {
+  neuerBeleg();
+  beleg.mail = v;
+  kiUebernehmen(Object.assign({}, v.meta || {}));
+  zeige("vBeleg");
+}
+
 // ---------- Einstellungen ----------
 function zeichneSettings() {
   $("inUrl").value = backend.url();
@@ -350,7 +446,15 @@ $("kameraAbbrechen").onclick = () => kamera.abbrechen();
 $("btnDatei").onclick = () => { neuerBeleg(); $("fileAny").click(); };
 $("fileCam").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; dateienHinzufuegen(f); };
 $("fileAny").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; dateienHinzufuegen(f); };
-$("btnVerwerfen").onclick = () => { beleg.seiten.forEach((s) => URL.revokeObjectURL(s.url)); neuerBeleg(); zeige("vStart"); };
+$("btnVerwerfen").onclick = async () => {
+  if (beleg.mail) {
+    try { await backend.rufen({ action: "verwerfen", id: beleg.mail.id }); toast("Verworfen"); }
+    catch (e) { toast("Fehler: " + e.message, 5000); return; }
+    neuerBeleg(); zeige("vStart"); ladeVorschlaege(); return;
+  }
+  beleg.seiten.forEach((s) => URL.revokeObjectURL(s.url)); neuerBeleg(); zeige("vStart");
+};
+$("inFrist").onchange = () => { beleg.frist = $("inFrist").value; };
 $("formatSeg").onclick = (e) => { const f = e.target.dataset && e.target.dataset.f; if (f && !e.target.disabled) { beleg.format = f; zeichneBeleg(); } };
 $("btnSettings").onclick = () => { zeichneSettings(); zeige("vSettings"); };
 $("btnZurueck").onclick = () => { zeige("vStart"); zeichneStatus(); };
@@ -364,7 +468,7 @@ $("btnTest").onclick = async () => {
   zeichneSettings();
 };
 window.addEventListener("online", hochladen);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) hochladen(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { hochladen(); ladeVorschlaege(); } });
 
 // Einrichtung per QR-Code vom Mac: #setup=<base64 {url, token}>, der Teil hinter # geht nie an einen Server
 function einrichtungAusLink() {
@@ -373,7 +477,7 @@ function einrichtungAusLink() {
   try { const c = JSON.parse(atob(decodeURIComponent(m[1]))); store.set("gUrl", c.url); store.set("gToken", c.token); toast("Eingerichtet"); }
   catch { toast("Einrichtungslink ungültig", 5000); }
   history.replaceState(null, "", REDIRECT);
-  zeichneStatus(); hochladen();
+  zeichneStatus(); hochladen(); ladeVorschlaege();
 }
 window.addEventListener("hashchange", einrichtungAusLink);
 
@@ -382,6 +486,6 @@ window.addEventListener("hashchange", einrichtungAusLink);
   const p = new URLSearchParams(location.search);
   einrichtungAusLink();
   await zeichneStatus();
-  hochladen();
+  hochladen(); ladeVorschlaege();
   if (p.get("share")) { history.replaceState(null, "", REDIRECT); await geteilteDateienHolen(); }
 })();

@@ -74,6 +74,24 @@
   #kamera .zaehler { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center;
     color: #fff; font-size: 15px; text-shadow: 0 1px 3px #000; }
   #blitz { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; }
+  h2 { font-size: 17px; margin: 0 0 8px; }
+  .abschnitt { font-size: 14px; color: var(--muted); margin: 18px 4px 8px; font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { border: 1px solid var(--line); border-radius: 99px; padding: 10px 16px; font-size: 15px; background: var(--card); color: var(--text); }
+  .chip.on { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+  .frage { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #fff4d6; color: #5b4300; font-size: 15px; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .frage { background: #3a3014; color: #f3dc9a; } }
+  .mailinfo { margin-top: 12px; font-size: 14px; color: var(--muted); }
+  .mailinfo a { color: inherit; font-weight: 600; }
+  input[type=date] { padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 15px; }
+  ul.mails { list-style: none; padding: 0; margin: 0; }
+  ul.mails li { padding: 12px 0; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+  ul.mails li:first-child { border-top: 0; }
+  ul.mails .wer { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.mails .was { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.mails .links { min-width: 0; }
+  ul.mails button { flex: 0 0 auto; border: 0; border-radius: 10px; padding: 10px 14px; background: var(--accent); color: var(--bg); font-size: 14px; }
+  .z-ggmbh { background: var(--gmbh); }
   #toast { position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); padding: 14px 16px;
     border-radius: 14px; background: var(--accent); color: var(--bg); font-weight: 600; text-align: center;
     transform: translateY(calc(100% + 60px)); visibility: hidden; transition: transform .25s, visibility .25s; }
@@ -96,6 +114,10 @@
     <button class="sec" id="btnDatei">PDF oder Bild aus dem Handy wählen</button>
     <p class="muted" id="hinweisSetup" style="margin:12px 0 0"></p>
   </div>
+  <div class="card hidden" id="mailCard">
+    <h2 id="mailTitel">Neu aus der Mail</h2>
+    <ul class="mails" id="mailListe"></ul>
+  </div>
   <div class="card" id="queueCard">
     <div class="status"><span class="dot" id="queueDot"></span><span id="queueText">Alles hochgeladen</span></div>
     <ul class="log" id="log"></ul>
@@ -115,7 +137,18 @@
       <button data-f="foto">Foto</button>
     </div>
     <div class="ki" id="kiText"></div>
+    <div class="mailinfo hidden" id="mailInfo"></div>
+    <div class="frage hidden" id="frage"></div>
   </div>
+  <div class="abschnitt">Was soll damit passieren? <span style="font-weight:400">(nichts gewählt = nur ablegen)</span></div>
+  <div class="card">
+    <div class="chips" id="zwecke"></div>
+    <div class="row hidden" id="fristRow" style="align-items:center">
+      <label for="inFrist" style="margin:0">Frist</label>
+      <input type="date" id="inFrist">
+    </div>
+  </div>
+  <div class="abschnitt">Wohin gehört es? Tippen legt ab.</div>
   <div class="ziele" id="ziele"></div>
 </section>
 
@@ -137,7 +170,7 @@
 </section>
 
 <input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
-<input type="file" id="fileAny" accept="image/*,application/pdf" multiple hidden>
+<input type="file" id="fileAny" accept="image/*,application/pdf,.xml,application/xml,text/xml" multiple hidden>
 <div id="kamera" class="hidden">
   <video id="kameraBild" playsinline autoplay muted></video>
   <div class="zaehler" id="kameraZaehler">Beleg ins Bild halten</div>
