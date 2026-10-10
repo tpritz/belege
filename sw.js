@@ -1,5 +1,5 @@
 // Service Worker: App offline verfügbar machen und geteilte Dateien annehmen.
-const CACHE = "belege-v1";
+const CACHE = "belege-v2";
 const DATEIEN = ["./", "index.html", "app.js", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"];
 

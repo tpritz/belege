@@ -30,13 +30,22 @@ function blobToBase64(blob) {
 
 // ---------- Bilder ----------
 async function bildLaden(file) {
-  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
-  return bmp;
+  // Handykameras liefern 50 bis 200 Megapixel. Gleich verkleinert dekodieren, sonst geht dem Browser der Speicher aus.
+  try {
+    return await createImageBitmap(file, { imageOrientation: "from-image", resizeWidth: 1800, resizeQuality: "high" });
+  } catch {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      return img;
+    } finally { URL.revokeObjectURL(url); }
+  }
 }
 async function skalieren(bmp, maxSeite, qualitaet) {
-  const f = Math.min(1, maxSeite / Math.max(bmp.width, bmp.height));
+  const bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
+  const f = Math.min(1, maxSeite / Math.max(bw, bh));
   const c = document.createElement("canvas");
-  c.width = Math.round(bmp.width * f); c.height = Math.round(bmp.height * f);
+  c.width = Math.round(bw * f); c.height = Math.round(bh * f);
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", qualitaet));
   return { blob, w: c.width, h: c.height };
@@ -50,19 +59,29 @@ function neuerBeleg() { beleg = { seiten: [], pdf: null, pdfName: "", format: "p
 async function dateienHinzufuegen(files) {
   if (!files || !files.length) return;
   if (!beleg) neuerBeleg();
-  for (const file of files) {
-    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
-      beleg.pdf = file; beleg.pdfName = file.name; beleg.seiten = []; beleg.format = "pdf";
-    } else if (file.type.startsWith("image/")) {
-      beleg.pdf = null;
-      const bmp = await bildLaden(file);
-      const s = await skalieren(bmp, 2200, 0.82);
-      s.bmp = bmp; s.url = URL.createObjectURL(s.blob);
-      beleg.seiten.push(s);
-    }
-  }
-  if (beleg.seiten.length > 1) beleg.format = "pdf";
+  $("kiText").textContent = "Foto wird verarbeitet …";
   zeichneBeleg(); zeige("vBeleg");
+  try {
+    for (const file of files) {
+      if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+        beleg.pdf = file; beleg.pdfName = file.name; beleg.seiten = []; beleg.format = "pdf";
+      } else {
+        // manche Kamera-Apps liefern keinen Dateityp mit, daher alles andere als Bild behandeln
+        beleg.pdf = null;
+        const bmp = await bildLaden(file);
+        const s = await skalieren(bmp, 2200, 0.82);
+        if (bmp.close) bmp.close();
+        s.url = URL.createObjectURL(s.blob);
+        beleg.seiten.push(s);
+      }
+    }
+  } catch (e) {
+    toast("Foto konnte nicht gelesen werden: " + (e.message || e), 6000);
+  }
+  if (!beleg.seiten.length && !beleg.pdf) { neuerBeleg(); zeige("vStart"); return; }
+  if (beleg.seiten.length > 1) beleg.format = "pdf";
+  $("kiText").textContent = "";
+  zeichneBeleg();
   if (!beleg.ki) kiStarten();
 }
 
@@ -112,7 +131,7 @@ async function kiStarten() {
       if (meinBeleg.pdf.size > 8e6) { txt.textContent = "PDF zu groß für den KI-Vorschlag, bitte selbst wählen."; return; }
       mime = "application/pdf"; data = await blobToBase64(meinBeleg.pdf);
     } else {
-      const klein = await skalieren(meinBeleg.seiten[0].bmp, 1400, 0.8);
+      const klein = await skalieren(await createImageBitmap(meinBeleg.seiten[0].blob), 1400, 0.8);
       mime = "image/jpeg"; data = await blobToBase64(klein.blob);
     }
     const ki = await backend.rufen({ action: "vorschlag", mime, data });
@@ -274,8 +293,8 @@ async function geteilteDateienHolen() {
 $("btnFoto").onclick = () => { neuerBeleg(); $("fileCam").click(); };
 $("btnSeite").onclick = () => $("fileCam").click();
 $("btnDatei").onclick = () => { neuerBeleg(); $("fileAny").click(); };
-$("fileCam").onchange = (e) => { dateienHinzufuegen([...e.target.files]); e.target.value = ""; };
-$("fileAny").onchange = (e) => { dateienHinzufuegen([...e.target.files]); e.target.value = ""; };
+$("fileCam").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; dateienHinzufuegen(f); };
+$("fileAny").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; dateienHinzufuegen(f); };
 $("btnVerwerfen").onclick = () => { beleg.seiten.forEach((s) => URL.revokeObjectURL(s.url)); neuerBeleg(); zeige("vStart"); };
 $("formatSeg").onclick = (e) => { const f = e.target.dataset && e.target.dataset.f; if (f && !e.target.disabled) { beleg.format = f; zeichneBeleg(); } };
 $("btnSettings").onclick = () => { zeichneSettings(); zeige("vSettings"); };
