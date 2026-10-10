@@ -63,6 +63,17 @@
   .status { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
   .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+  #kamera { position: fixed; inset: 0; background: #000; z-index: 10; display: flex; flex-direction: column; }
+  #kamera video { flex: 1; width: 100%; min-height: 0; object-fit: contain; background: #000; }
+  #kamera .leiste { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 16px 20px calc(20px + env(safe-area-inset-bottom)); background: #000; }
+  #kamera .leiste button.txt { background: none; border: 0; color: #fff; font-size: 17px; padding: 10px; min-width: 96px; }
+  #kamera .leiste button.txt:last-child { text-align: right; font-weight: 700; }
+  #ausloeser { width: 76px; height: 76px; border-radius: 50%; border: 5px solid #fff; background: #fff; box-shadow: inset 0 0 0 3px #000; }
+  #ausloeser:active { transform: scale(.92); }
+  #kamera .zaehler { position: absolute; top: calc(14px + env(safe-area-inset-top)); left: 0; right: 0; text-align: center;
+    color: #fff; font-size: 15px; text-shadow: 0 1px 3px #000; }
+  #blitz { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; }
   #toast { position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); padding: 14px 16px;
     border-radius: 14px; background: var(--accent); color: var(--bg); font-weight: 600; text-align: center;
     transform: translateY(calc(100% + 60px)); visibility: hidden; transition: transform .25s, visibility .25s; }
@@ -127,6 +138,16 @@
 
 <input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
 <input type="file" id="fileAny" accept="image/*,application/pdf" multiple hidden>
+<div id="kamera" class="hidden">
+  <video id="kameraBild" playsinline autoplay muted></video>
+  <div class="zaehler" id="kameraZaehler">Beleg ins Bild halten</div>
+  <div id="blitz"></div>
+  <div class="leiste">
+    <button class="txt" id="kameraAbbrechen">Abbrechen</button>
+    <button id="ausloeser" aria-label="Foto aufnehmen"></button>
+    <button class="txt" id="kameraFertig">Fertig</button>
+  </div>
+</div>
 <div id="toast"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>

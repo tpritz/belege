@@ -51,6 +51,58 @@ async function skalieren(bmp, maxSeite, qualitaet) {
   return { blob, w: c.width, h: c.height };
 }
 
+// ---------- Kamera direkt in der App ----------
+// Die Kamera-App von Android zu öffnen ist unzuverlässig: Android beendet Chrome währenddessen oft
+// ("Zu wenig Speicher für die vorherige Operation") und das Foto ist weg. Deshalb läuft die Kamera hier im Browser.
+const kamera = {
+  stream: null, neu: 0,
+  async oeffnen() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $("fileCam").click(); return; }
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+    } catch (e) {
+      toast("Kamera nicht freigegeben, ich öffne die Kamera-App.", 4000);
+      $("fileCam").click(); return;
+    }
+    this.neu = 0;
+    $("kameraBild").srcObject = this.stream;
+    $("kameraZaehler").textContent = "Beleg ins Bild halten";
+    $("kamera").classList.remove("hidden");
+  },
+  async ausloesen() {
+    const v = $("kameraBild");
+    if (!v.videoWidth) return;
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext("2d").drawImage(v, 0, 0);
+    const b = $("blitz"); b.style.opacity = ".8"; setTimeout(() => { b.style.opacity = "0"; }, 120);
+    const s = await skalieren(c, 2200, 0.85);
+    s.url = URL.createObjectURL(s.blob);
+    beleg.pdf = null; beleg.seiten.push(s); this.neu++;
+    $("kameraZaehler").textContent = beleg.seiten.length === 1 ? "1 Seite. Weitere Seite oder Fertig"
+      : beleg.seiten.length + " Seiten. Weitere Seite oder Fertig";
+  },
+  schliessen() {
+    if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+    this.stream = null; $("kameraBild").srcObject = null;
+    $("kamera").classList.add("hidden");
+  },
+  fertig() {
+    this.schliessen();
+    if (!beleg.seiten.length) { zeige("vStart"); return; }
+    if (beleg.seiten.length > 1) beleg.format = "pdf";
+    zeichneBeleg(); zeige("vBeleg");
+    if (!beleg.ki) kiStarten();
+  },
+  abbrechen() {
+    // nur die in dieser Runde aufgenommenen Seiten verwerfen
+    beleg.seiten.splice(beleg.seiten.length - this.neu).forEach((s) => URL.revokeObjectURL(s.url));
+    this.schliessen();
+    if (beleg.seiten.length) { zeichneBeleg(); zeige("vBeleg"); } else { neuerBeleg(); zeige("vStart"); }
+  }
+};
+
 // ---------- aktueller Beleg ----------
 let beleg = null; // { seiten: [{blob,w,h,url}], pdf: Blob|null, format: "pdf"|"foto", ki: {...}|null, kiLaeuft }
 
@@ -290,8 +342,11 @@ async function geteilteDateienHolen() {
 }
 
 // ---------- Verdrahtung ----------
-$("btnFoto").onclick = () => { neuerBeleg(); $("fileCam").click(); };
-$("btnSeite").onclick = () => $("fileCam").click();
+$("btnFoto").onclick = () => { neuerBeleg(); kamera.oeffnen(); };
+$("btnSeite").onclick = () => kamera.oeffnen();
+$("ausloeser").onclick = () => kamera.ausloesen();
+$("kameraFertig").onclick = () => kamera.fertig();
+$("kameraAbbrechen").onclick = () => kamera.abbrechen();
 $("btnDatei").onclick = () => { neuerBeleg(); $("fileAny").click(); };
 $("fileCam").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; dateienHinzufuegen(f); };
 $("fileAny").onchange = (e) => { const f = [...e.target.files]; e.target.value = ""; dateienHinzufuegen(f); };
