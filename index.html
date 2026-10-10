@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Belege</title>
+<meta name="theme-color" content="#1f2a37">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #f4f2ee; --card: #ffffff; --text: #1d232b; --muted: #6b7280; --line: #e3e0da;
+    --accent: #1f2a37; --ok: #1e7d4f; --warn: #b45309;
+    --privat: #2563eb; --vermittlung: #0f766e; --zunftweb: #c2410c; --gmbh: #6d28d9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #12161b; --card: #1b2128; --text: #eef0f2; --muted: #9aa3ad; --line: #2b333c;
+      --accent: #e9edf1; --privat: #5b8cff; --vermittlung: #2bb3a3; --zunftweb: #f07a3a; --gmbh: #9b7bff;
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { min-height: 100dvh; padding: env(safe-area-inset-top) 16px calc(16px + env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 10px; }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.01em; }
+  .icon-btn { background: none; border: 0; color: var(--muted); font-size: 15px; padding: 8px; }
+  .hidden { display: none !important; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+  .big { width: 100%; border: 0; border-radius: 16px; padding: 22px 16px; font-size: 19px; font-weight: 600;
+    background: var(--accent); color: var(--bg); }
+  .sec { width: 100%; margin-top: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 14px;
+    background: var(--card); color: var(--text); font-size: 16px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .thumbs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .thumbs .t { position: relative; flex: 0 0 auto; }
+  .thumbs img { height: 120px; border-radius: 10px; border: 1px solid var(--line); display: block; }
+  .thumbs .t button { position: absolute; top: 4px; right: 4px; border: 0; border-radius: 50%; width: 26px; height: 26px;
+    background: rgba(0,0,0,.6); color: #fff; font-size: 14px; }
+  .pdfbadge { height: 120px; width: 90px; border-radius: 10px; border: 1px solid var(--line); display: grid; place-items: center;
+    font-weight: 700; color: var(--muted); }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-top: 12px; }
+  .seg button { flex: 1; border: 0; padding: 11px; background: var(--card); color: var(--text); font-size: 15px; }
+  .seg button.on { background: var(--accent); color: var(--bg); font-weight: 600; }
+  .ki { margin-top: 12px; font-size: 14px; color: var(--muted); min-height: 20px; }
+  .ziele { display: grid; gap: 10px; }
+  .ziel { position: relative; width: 100%; border: 2px solid transparent; border-radius: 16px; padding: 20px 16px; text-align: left;
+    font-size: 18px; font-weight: 600; color: #fff; }
+  .ziel small { display: block; font-weight: 400; font-size: 13px; opacity: .85; }
+  .ziel.klein { padding: 12px 16px; font-size: 15px; }
+  .ziel.vorschlag { border-color: var(--text); box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--text); }
+  .ziel.vorschlag::after { content: "KI-Vorschlag"; position: absolute; right: 12px; top: 12px; font-size: 11px; font-weight: 700;
+    background: rgba(255,255,255,.95); color: #111; padding: 3px 8px; border-radius: 99px; }
+  .ziel[disabled] { opacity: .5; }
+  .z-privat { background: var(--privat); } .z-vermittlung { background: var(--vermittlung); }
+  .z-zunftweb { background: var(--zunftweb); } .z-gmbh { background: var(--gmbh); }
+  label { display: block; font-size: 14px; color: var(--muted); margin: 12px 0 4px; }
+  input[type=text], input[type=password] { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text); font-size: 15px; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); }
+  #toast { position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); padding: 14px 16px;
+    border-radius: 14px; background: var(--accent); color: var(--bg); font-weight: 600; text-align: center;
+    transform: translateY(calc(100% + 60px)); visibility: hidden; transition: transform .25s, visibility .25s; }
+  #toast.show { transform: none; visibility: visible; }
+  ul.log { list-style: none; padding: 0; margin: 8px 0 0; font-size: 14px; }
+  ul.log li { padding: 6px 0; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: 8px; }
+  ul.log li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Belege</h1>
+  <button class="icon-btn" id="btnSettings">Einstellungen</button>
+</header>
+
+<!-- Start -->
+<section id="vStart">
+  <div class="card">
+    <button class="big" id="btnFoto">Beleg fotografieren</button>
+    <button class="sec" id="btnDatei">PDF oder Bild aus dem Handy wählen</button>
+    <p class="muted" id="hinweisSetup" style="margin:12px 0 0"></p>
+  </div>
+  <div class="card" id="queueCard">
+    <div class="status"><span class="dot" id="queueDot"></span><span id="queueText">Alles hochgeladen</span></div>
+    <ul class="log" id="log"></ul>
+  </div>
+</section>
+
+<!-- Beleg -->
+<section id="vBeleg" class="hidden">
+  <div class="card">
+    <div class="thumbs" id="thumbs"></div>
+    <div class="row">
+      <button class="sec" style="margin:0" id="btnSeite">+ Seite</button>
+      <button class="sec" style="margin:0" id="btnVerwerfen">Verwerfen</button>
+    </div>
+    <div class="seg" id="formatSeg">
+      <button data-f="pdf" class="on">PDF</button>
+      <button data-f="foto">Foto</button>
+    </div>
+    <div class="ki" id="kiText"></div>
+  </div>
+  <div class="ziele" id="ziele"></div>
+</section>
+
+<!-- Einstellungen -->
+<section id="vSettings" class="hidden">
+  <div class="card">
+    <div class="status"><span class="dot" id="verbDot"></span><span id="verbText">Noch nicht eingerichtet</span></div>
+    <p class="muted">Am einfachsten richtest du die App über den QR-Code am Mac ein. Die Felder hier sind nur für den Notfall.</p>
+    <label for="inUrl">Adresse des Google-Skripts</label>
+    <input type="text" id="inUrl" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="inToken">Schlüssel</label>
+    <input type="password" id="inToken" autocomplete="off" spellcheck="false">
+    <div class="row">
+      <button class="sec" style="margin:0" id="btnTest">Verbindung testen</button>
+      <button class="sec" style="margin:0" id="btnSave">Speichern</button>
+    </div>
+  </div>
+  <button class="sec" id="btnZurueck">Zurück</button>
+</section>
+
+<input type="file" id="fileCam" accept="image/*" capture="environment" hidden>
+<input type="file" id="fileAny" accept="image/*,application/pdf" multiple hidden>
+<div id="toast"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+"use strict";
+const CFG = window.BELEGE_CONFIG;
+const $ = (id) => document.getElementById(id);
+const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, "");
+
+// ---------- kleine Helfer ----------
+const store = {
+  get(k, d = null) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} }
+};
+function toast(text, ms = 2600) {
+  const t = $("toast"); t.textContent = text; t.classList.add("show");
+  clearTimeout(toast._h); toast._h = setTimeout(() => t.classList.remove("show"), ms);
+}
+function zeige(view) {
+  for (const v of ["vStart", "vBeleg", "vSettings"]) $(v).classList.toggle("hidden", v !== view);
+  window.scrollTo(0, 0);
+}
+function ascii(s) {
+  return (s || "").replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/Ä/g, "Ae").replace(/Ö/g, "Oe")
+    .replace(/Ü/g, "Ue").replace(/ß/g, "ss").normalize("NFKD").replace(/[^\x20-\x7e]/g, "")
+    .replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40);
+}
+function heute() { const d = new Date(); return d.toISOString().slice(0, 10); }
+function uhrzeit() { const d = new Date(); return String(d.getHours()).padStart(2, "0") + String(d.getMinutes()).padStart(2, "0"); }
+function blobToBase64(blob) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(",")[1]); r.onerror = rej; r.readAsDataURL(blob); });
+}
+
+// ---------- Bilder ----------
+async function bildLaden(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  return bmp;
+}
+async function skalieren(bmp, maxSeite, qualitaet) {
+  const f = Math.min(1, maxSeite / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas");
+  c.width = Math.round(bmp.width * f); c.height = Math.round(bmp.height * f);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", qualitaet));
+  return { blob, w: c.width, h: c.height };
+}
+
+// ---------- aktueller Beleg ----------
+let beleg = null; // { seiten: [{blob,w,h,url}], pdf: Blob|null, format: "pdf"|"foto", ki: {...}|null, kiLaeuft }
+
+function neuerBeleg() { beleg = { seiten: [], pdf: null, pdfName: "", format: "pdf", ki: null }; }
+
+async function dateienHinzufuegen(files) {
+  if (!files || !files.length) return;
+  if (!beleg) neuerBeleg();
+  for (const file of files) {
+    if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
+      beleg.pdf = file; beleg.pdfName = file.name; beleg.seiten = []; beleg.format = "pdf";
+    } else if (file.type.startsWith("image/")) {
+      beleg.pdf = null;
+      const bmp = await bildLaden(file);
+      const s = await skalieren(bmp, 2200, 0.82);
+      s.bmp = bmp; s.url = URL.createObjectURL(s.blob);
+      beleg.seiten.push(s);
+    }
+  }
+  if (beleg.seiten.length > 1) beleg.format = "pdf";
+  zeichneBeleg(); zeige("vBeleg");
+  if (!beleg.ki) kiStarten();
+}
+
+function zeichneBeleg() {
+  const th = $("thumbs"); th.innerHTML = "";
+  if (beleg.pdf) {
+    const d = document.createElement("div"); d.className = "pdfbadge"; d.textContent = "PDF"; th.appendChild(d);
+  }
+  beleg.seiten.forEach((s, i) => {
+    const w = document.createElement("div"); w.className = "t";
+    const img = document.createElement("img"); img.src = s.url; img.alt = "Seite " + (i + 1);
+    const x = document.createElement("button"); x.textContent = "✕"; x.setAttribute("aria-label", "Seite entfernen");
+    x.onclick = () => { URL.revokeObjectURL(s.url); beleg.seiten.splice(i, 1);
+      if (!beleg.seiten.length && !beleg.pdf) { neuerBeleg(); zeige("vStart"); return; } zeichneBeleg(); };
+    w.append(img, x); th.appendChild(w);
+  });
+  $("btnSeite").classList.toggle("hidden", !!beleg.pdf);
+  const fotoBtn = $("formatSeg").querySelector('[data-f="foto"]');
+  $("formatSeg").classList.toggle("hidden", !!beleg.pdf);
+  fotoBtn.disabled = beleg.seiten.length > 1;
+  fotoBtn.textContent = beleg.seiten.length > 1 ? "Foto (nur 1 Seite)" : "Foto";
+  for (const b of $("formatSeg").children) b.classList.toggle("on", b.dataset.f === beleg.format);
+  zeichneZiele();
+}
+
+function zeichneZiele() {
+  const box = $("ziele"); box.innerHTML = "";
+  const vorschlag = beleg && beleg.ki && beleg.ki.bereich;
+  for (const z of CFG.ziele) {
+    const b = document.createElement("button");
+    b.className = "ziel z-" + z.id + (z.klein ? " klein" : "") + (vorschlag === z.id ? " vorschlag" : "");
+    b.innerHTML = z.name + (z.info ? "<small>" + z.info + "</small>" : "");
+    b.onclick = () => ablegen(z);
+    box.appendChild(b);
+  }
+}
+
+// ---------- KI-Vorschlag (läuft im Google-Skript, Key liegt dort) ----------
+async function kiStarten() {
+  const txt = $("kiText");
+  if (!backend.verbunden()) { txt.textContent = ""; return; }
+  const meinBeleg = beleg;
+  txt.textContent = "KI liest den Beleg …";
+  try {
+    let mime, data;
+    if (meinBeleg.pdf) {
+      if (meinBeleg.pdf.size > 8e6) { txt.textContent = "PDF zu groß für den KI-Vorschlag, bitte selbst wählen."; return; }
+      mime = "application/pdf"; data = await blobToBase64(meinBeleg.pdf);
+    } else {
+      const klein = await skalieren(meinBeleg.seiten[0].bmp, 1400, 0.8);
+      mime = "image/jpeg"; data = await blobToBase64(klein.blob);
+    }
+    const ki = await backend.rufen({ action: "vorschlag", mime, data });
+    if (beleg !== meinBeleg) return;
+    if (!ki.bereich && ki.hinweis) { txt.textContent = ki.hinweis; return; }
+    if (!CFG.ziele.some((z) => z.id === ki.bereich)) ki.bereich = null;
+    meinBeleg.ki = ki;
+    const z = CFG.ziele.find((x) => x.id === ki.bereich);
+    txt.textContent = [ki.haendler, ki.betrag && ki.betrag + " €", ki.datum].filter(Boolean).join(" · ") +
+      (z ? `  →  ${z.name}${ki.sicherheit === "niedrig" ? " (unsicher)" : ""}` : "");
+    zeichneZiele();
+  } catch (e) {
+    if (beleg === meinBeleg) txt.textContent = "Kein KI-Vorschlag (" + e.message + "). Bitte selbst wählen.";
+  }
+}
+
+// ---------- Ablegen: Datei bauen, in Warteschlange, hochladen ----------
+async function dateiBauen() {
+  const ki = beleg.ki || {};
+  const datum = /^\d{4}-\d{2}-\d{2}$/.test(ki.datum || "") ? ki.datum : heute();
+  const betrag = ascii(String(ki.betrag || "").replace(/\./g, "").replace(",", "."));
+  const teile = [datum, ascii(ki.haendler), betrag && betrag + "EUR", uhrzeit()].filter(Boolean);
+  let basis = teile.join("_");
+  if (beleg.pdf) {
+    if (!ki.haendler) basis = datum + "_" + (ascii(beleg.pdfName.replace(/\.pdf$/i, "")) || "beleg") + "_" + uhrzeit();
+    return { name: basis + ".pdf", blob: beleg.pdf };
+  }
+  if (beleg.format === "foto" && beleg.seiten.length === 1) return { name: basis + ".jpg", blob: beleg.seiten[0].blob };
+  const { jsPDF } = window.jspdf;
+  let doc = null;
+  for (const s of beleg.seiten) {
+    // Seite in Bildgröße (mm bei 200 dpi), damit nichts verzerrt oder beschnitten wird
+    const wmm = s.w / 200 * 25.4, hmm = s.h / 200 * 25.4;
+    const ori = wmm > hmm ? "l" : "p";
+    if (!doc) doc = new jsPDF({ orientation: ori, unit: "mm", format: [wmm, hmm], compress: true });
+    else doc.addPage([wmm, hmm], ori);
+    const bytes = new Uint8Array(await s.blob.arrayBuffer());
+    doc.addImage(bytes, "JPEG", 0, 0, wmm, hmm);
+  }
+  return { name: basis + ".pdf", blob: doc.output("blob") };
+}
+
+async function ablegen(ziel) {
+  for (const b of $("ziele").children) b.disabled = true;
+  try {
+    const { name, blob } = await dateiBauen();
+    await queue.add({ ordner: ziel.ordner, ziel: ziel.name, name, blob, zeit: Date.now() });
+    beleg.seiten.forEach((s) => URL.revokeObjectURL(s.url));
+    neuerBeleg(); zeige("vStart");
+    toast("Abgelegt: " + ziel.name);
+    hochladen();
+  } catch (e) {
+    toast("Fehler: " + e.message, 5000);
+    for (const b of $("ziele").children) b.disabled = false;
+  }
+}
+
+// ---------- Warteschlange (IndexedDB) ----------
+const queue = {
+  db: null,
+  async open() {
+    if (this.db) return this.db;
+    this.db = await new Promise((res, rej) => {
+      const r = indexedDB.open("belege", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("q", { keyPath: "id", autoIncrement: true });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.db;
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction("q", mode); const st = t.objectStore("q"); let out;
+      Promise.resolve(fn(st)).then((v) => { out = v; });
+      t.oncomplete = () => res(out); t.onerror = () => rej(t.error);
+    });
+  },
+  add(item) { return this.tx("readwrite", (st) => { st.add(item); }); },
+  all() { return this.tx("readonly", (st) => new Promise((r) => { const q = st.getAll(); q.onsuccess = () => r(q.result); })); },
+  remove(id) { return this.tx("readwrite", (st) => { st.delete(id); }); }
+};
+
+let laeuft = false;
+async function hochladen() {
+  if (laeuft) return; laeuft = true;
+  try {
+    const items = await queue.all();
+    for (const it of items) {
+      if (!navigator.onLine) break;
+      if (!backend.verbunden()) break;
+      try {
+        await backend.rufen({ action: "hochladen", ordner: it.ordner, name: it.name,
+          mime: it.blob.type || "application/pdf", data: await blobToBase64(it.blob) });
+        await queue.remove(it.id);
+        const log = store.get("log", []); log.unshift({ name: it.name, ziel: it.ziel, zeit: Date.now() });
+        store.set("log", log.slice(0, 8));
+      } catch (e) { console.warn(e); break; }
+    }
+  } finally { laeuft = false; zeichneStatus(); }
+}
+
+async function zeichneStatus() {
+  const items = await queue.all().catch(() => []);
+  const dot = $("queueDot"), txt = $("queueText");
+  if (items.length) {
+    dot.className = "dot warn";
+    txt.textContent = items.length + (items.length === 1 ? " Beleg wartet" : " Belege warten") +
+      (!navigator.onLine ? " (kein Netz)" : !backend.verbunden() ? " (noch nicht eingerichtet)" : " auf Upload");
+  } else { dot.className = "dot ok"; txt.textContent = "Alles hochgeladen"; }
+  const ul = $("log"); ul.innerHTML = "";
+  for (const l of store.get("log", [])) {
+    const li = document.createElement("li");
+    const a = document.createElement("span"); a.textContent = l.name;
+    const b = document.createElement("span"); b.className = "muted"; b.textContent = l.ziel;
+    li.append(a, b); ul.appendChild(li);
+  }
+  $("hinweisSetup").textContent = backend.verbunden() ? "" : "Noch nicht eingerichtet. Belege werden gesammelt und später hochgeladen.";
+}
+
+// ---------- Google-Skript (nimmt Belege an, legt sie in Google Drive ab) ----------
+const backend = {
+  url() { return store.get("gUrl", "") || CFG.skriptUrl; },
+  verbunden() { return !!(this.url() && store.get("gToken", "")); },
+  async rufen(daten) {
+    // text/plain, damit der Browser keine Vorabanfrage schickt (Google-Skripte beantworten die nicht)
+    const r = await fetch(this.url(), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(Object.assign({ token: store.get("gToken", "") }, daten)) });
+    if (!r.ok) throw new Error("Server " + r.status);
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
+    return j;
+  }
+};
+
+// ---------- Einstellungen ----------
+function zeichneSettings() {
+  $("inUrl").value = backend.url();
+  $("inToken").value = store.get("gToken", "");
+  $("verbDot").className = "dot " + (backend.verbunden() ? "ok" : "warn");
+  $("verbText").textContent = backend.verbunden() ? "Eingerichtet" : "Noch nicht eingerichtet";
+}
+
+// ---------- Teilen aus anderen Apps (WhatsApp, Mail …) ----------
+async function geteilteDateienHolen() {
+  if (!("caches" in window)) return;
+  const c = await caches.open("share-inbox");
+  const keys = await c.keys();
+  const files = [];
+  for (const k of keys) {
+    const res = await c.match(k);
+    const blob = await res.blob();
+    files.push(new File([blob], decodeURIComponent(res.headers.get("x-name") || "geteilt"), { type: blob.type }));
+    await c.delete(k);
+  }
+  if (files.length) { neuerBeleg(); await dateienHinzufuegen(files); }
+}
+
+// ---------- Verdrahtung ----------
+$("btnFoto").onclick = () => { neuerBeleg(); $("fileCam").click(); };
+$("btnSeite").onclick = () => $("fileCam").click();
+$("btnDatei").onclick = () => { neuerBeleg(); $("fileAny").click(); };
+$("fileCam").onchange = (e) => { dateienHinzufuegen([...e.target.files]); e.target.value = ""; };
+$("fileAny").onchange = (e) => { dateienHinzufuegen([...e.target.files]); e.target.value = ""; };
+$("btnVerwerfen").onclick = () => { beleg.seiten.forEach((s) => URL.revokeObjectURL(s.url)); neuerBeleg(); zeige("vStart"); };
+$("formatSeg").onclick = (e) => { const f = e.target.dataset && e.target.dataset.f; if (f && !e.target.disabled) { beleg.format = f; zeichneBeleg(); } };
+$("btnSettings").onclick = () => { zeichneSettings(); zeige("vSettings"); };
+$("btnZurueck").onclick = () => { zeige("vStart"); zeichneStatus(); };
+$("btnSave").onclick = () => {
+  store.set("gUrl", $("inUrl").value.trim()); store.set("gToken", $("inToken").value.trim());
+  toast("Gespeichert"); zeige("vStart"); zeichneStatus(); hochladen();
+};
+$("btnTest").onclick = async () => {
+  store.set("gUrl", $("inUrl").value.trim()); store.set("gToken", $("inToken").value.trim());
+  try { await backend.rufen({ action: "test" }); toast("Verbindung klappt"); } catch (e) { toast("Fehler: " + e.message, 5000); }
+  zeichneSettings();
+};
+window.addEventListener("online", hochladen);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) hochladen(); });
+
+// Einrichtung per QR-Code vom Mac: #setup=<base64 {url, token}>, der Teil hinter # geht nie an einen Server
+function einrichtungAusLink() {
+  const m = location.hash.match(/^#setup=(.+)$/);
+  if (!m) return;
+  try { const c = JSON.parse(atob(decodeURIComponent(m[1]))); store.set("gUrl", c.url); store.set("gToken", c.token); toast("Eingerichtet"); }
+  catch { toast("Einrichtungslink ungültig", 5000); }
+  history.replaceState(null, "", REDIRECT);
+  zeichneStatus(); hochladen();
+}
+window.addEventListener("hashchange", einrichtungAusLink);
+
+(async function start() {
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  const p = new URLSearchParams(location.search);
+  einrichtungAusLink();
+  await zeichneStatus();
+  hochladen();
+  if (p.get("share")) { history.replaceState(null, "", REDIRECT); await geteilteDateienHolen(); }
+})();
