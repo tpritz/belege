@@ -333,27 +333,52 @@ const queue = {
   remove(id) { return this.tx("readwrite", (st) => { st.delete(id); }); }
 };
 
-let laeuft = false, uploadFehler = "";
+let laeuft = false, versuch = "";
+const uploadFehler = {};  // Beleg-ID -> letzte Fehlermeldung
+function mitZeitlimit(p, ms, text) {
+  let uhr;
+  return Promise.race([p, new Promise((_, rej) => { uhr = setTimeout(() => rej(new Error(text)), ms); })]).finally(() => clearTimeout(uhr));
+}
+function fehlerText(e) { return e.name === "AbortError" ? "keine Antwort vom Server" : e.message || "Datei auf dem Handy nicht lesbar"; }
+
 async function hochladen() {
-  if (laeuft) return; laeuft = true; uploadFehler = "";
+  if (laeuft) return; laeuft = true;
   try {
     const items = await queue.all();
-    for (const it of items) {
+    if (!items.length || !navigator.onLine || !backend.verbunden()) return;
+    versuch = "Verbindung wird geprüft …"; zeichneStatus();
+    try { await backend.rufen({ action: "test" }, 20000); }
+    catch (e) { versuch = "Keine Verbindung zum Server: " + fehlerText(e); return; }
+    versuch = "";
+    for (const [i, it] of items.entries()) {
       if (!navigator.onLine) break;
-      if (!backend.verbunden()) break;
+      const start = Date.now();
+      const zeigen = () => { versuch = "Lädt " + (i + 1) + " von " + items.length + " (" + Math.round((Date.now() - start) / 1000) + " s)"; $("queueInfo").textContent = versuch; };
+      zeigen(); const takt = setInterval(zeigen, 1000);
       try {
+        const data = await mitZeitlimit(blobToBase64(it.blob), 20000, "Datei auf dem Handy nicht lesbar");
         await backend.rufen({ action: "hochladen", ordner: it.ordner, name: it.name, meta: it.meta || null,
-          mime: it.blob.type || "application/pdf", data: await blobToBase64(it.blob) }, 120000);
-        await queue.remove(it.id);
+          mime: it.blob.type || "application/pdf", data }, 120000);
+        await queue.remove(it.id); delete uploadFehler[it.id];
         const log = store.get("log", []); log.unshift({ name: it.name, ziel: it.ziel, zeit: Date.now() });
         store.set("log", log.slice(0, 8));
-        zeichneStatus();
       } catch (e) {
         // Beleg bleibt in der Warteschlange, der nächste kommt trotzdem dran
-        console.warn(e); uploadFehler = it.name + ": " + (e.name === "AbortError" ? "keine Antwort nach 2 Minuten" : e.message || "Datei auf dem Handy nicht lesbar");
-      }
+        console.warn(e); uploadFehler[it.id] = fehlerText(e);
+      } finally { clearInterval(takt); versuch = ""; }
+      zeichneStatus();
     }
   } finally { laeuft = false; zeichneStatus(); }
+}
+
+// Rettungsweg: wartenden Beleg über das Teilen-Menü (WhatsApp, Mail, Drive) herausgeben, er bleibt in der Warteschlange
+async function belegTeilen(it) {
+  const datei = new File([it.blob], it.name, { type: it.blob.type || "application/pdf" });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [datei] })) { await navigator.share({ files: [datei] }); return; }
+    const a = document.createElement("a"); a.href = URL.createObjectURL(datei); a.download = it.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000); toast("Unter Downloads gespeichert");
+  } catch (e) { if (e.name !== "AbortError") toast("Fehler: " + e.message, 5000); }
 }
 
 async function zeichneStatus() {
@@ -362,9 +387,21 @@ async function zeichneStatus() {
   if (items.length) {
     dot.className = "dot warn";
     txt.textContent = items.length + (items.length === 1 ? " Beleg wartet" : " Belege warten") +
-      (!navigator.onLine ? " (kein Netz)" : !backend.verbunden() ? " (noch nicht eingerichtet)" : " auf Upload") +
-      (uploadFehler ? " · Fehler bei " + uploadFehler : "");
-  } else { dot.className = "dot ok"; txt.textContent = "Alles hochgeladen"; }
+      (!navigator.onLine ? " (kein Netz)" : !backend.verbunden() ? " (noch nicht eingerichtet)" : " auf Upload");
+  } else { dot.className = "dot ok"; txt.textContent = "Alles hochgeladen"; versuch = ""; }
+  $("queueInfo").textContent = versuch;
+  $("btnNochmal").classList.toggle("hidden", !items.length || laeuft);
+  const wl = $("warteListe"); wl.innerHTML = "";
+  for (const it of items) {
+    const li = document.createElement("li"), links = document.createElement("div"); links.className = "links";
+    const wer = document.createElement("div"); wer.className = "wer"; wer.textContent = (it.meta && it.meta.titel) || it.name;
+    const was = document.createElement("div"); was.className = "was"; was.style.whiteSpace = "normal";
+    was.textContent = new Date(it.zeit).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) +
+      " · " + (it.blob.size / 1e6).toFixed(1).replace(".", ",") + " MB" + (uploadFehler[it.id] ? " · Fehler: " + uploadFehler[it.id] : "");
+    links.append(wer, was);
+    const b = document.createElement("button"); b.textContent = "Teilen"; b.onclick = () => belegTeilen(it);
+    li.append(links, b); wl.appendChild(li);
+  }
   const ul = $("log"); ul.innerHTML = "";
   for (const l of store.get("log", [])) {
     const li = document.createElement("li");
@@ -476,6 +513,7 @@ $("btnTest").onclick = async () => {
   try { await backend.rufen({ action: "test" }); toast("Verbindung klappt"); } catch (e) { toast("Fehler: " + e.message, 5000); }
   zeichneSettings();
 };
+$("btnNochmal").onclick = () => hochladen();
 window.addEventListener("online", hochladen);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { hochladen(); ladeVorschlaege(); } });
 
