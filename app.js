@@ -333,9 +333,9 @@ const queue = {
   remove(id) { return this.tx("readwrite", (st) => { st.delete(id); }); }
 };
 
-let laeuft = false;
+let laeuft = false, uploadFehler = "";
 async function hochladen() {
-  if (laeuft) return; laeuft = true;
+  if (laeuft) return; laeuft = true; uploadFehler = "";
   try {
     const items = await queue.all();
     for (const it of items) {
@@ -343,11 +343,15 @@ async function hochladen() {
       if (!backend.verbunden()) break;
       try {
         await backend.rufen({ action: "hochladen", ordner: it.ordner, name: it.name, meta: it.meta || null,
-          mime: it.blob.type || "application/pdf", data: await blobToBase64(it.blob) });
+          mime: it.blob.type || "application/pdf", data: await blobToBase64(it.blob) }, 120000);
         await queue.remove(it.id);
         const log = store.get("log", []); log.unshift({ name: it.name, ziel: it.ziel, zeit: Date.now() });
         store.set("log", log.slice(0, 8));
-      } catch (e) { console.warn(e); break; }
+        zeichneStatus();
+      } catch (e) {
+        // Beleg bleibt in der Warteschlange, der nächste kommt trotzdem dran
+        console.warn(e); uploadFehler = it.name + ": " + (e.name === "AbortError" ? "keine Antwort nach 2 Minuten" : e.message || "Datei auf dem Handy nicht lesbar");
+      }
     }
   } finally { laeuft = false; zeichneStatus(); }
 }
@@ -358,7 +362,8 @@ async function zeichneStatus() {
   if (items.length) {
     dot.className = "dot warn";
     txt.textContent = items.length + (items.length === 1 ? " Beleg wartet" : " Belege warten") +
-      (!navigator.onLine ? " (kein Netz)" : !backend.verbunden() ? " (noch nicht eingerichtet)" : " auf Upload");
+      (!navigator.onLine ? " (kein Netz)" : !backend.verbunden() ? " (noch nicht eingerichtet)" : " auf Upload") +
+      (uploadFehler ? " · Fehler bei " + uploadFehler : "");
   } else { dot.className = "dot ok"; txt.textContent = "Alles hochgeladen"; }
   const ul = $("log"); ul.innerHTML = "";
   for (const l of store.get("log", [])) {
@@ -374,14 +379,18 @@ async function zeichneStatus() {
 const backend = {
   url() { return store.get("gUrl", "") || CFG.skriptUrl; },
   verbunden() { return !!(this.url() && store.get("gToken", "")); },
-  async rufen(daten) {
+  async rufen(daten, maxMs) {
     // text/plain, damit der Browser keine Vorabanfrage schickt (Google-Skripte beantworten die nicht)
-    const r = await fetch(this.url(), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-      body: JSON.stringify(Object.assign({ token: store.get("gToken", "") }, daten)) });
-    if (!r.ok) throw new Error("Server " + r.status);
-    const j = await r.json();
-    if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
-    return j;
+    const abbruch = new AbortController();
+    const uhr = maxMs && setTimeout(() => abbruch.abort(), maxMs);
+    try {
+      const r = await fetch(this.url(), { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(Object.assign({ token: store.get("gToken", "") }, daten)), signal: abbruch.signal });
+      if (!r.ok) throw new Error("Server " + r.status);
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.fehler || "unbekannter Fehler");
+      return j;
+    } finally { clearTimeout(uhr); }
   }
 };
 
