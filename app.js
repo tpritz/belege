@@ -341,10 +341,44 @@ function mitZeitlimit(p, ms, text) {
 }
 function fehlerText(e) { return e.name === "AbortError" ? "keine Antwort vom Server" : e.message || "Datei auf dem Handy nicht lesbar"; }
 
+// Google nimmt höchstens 50 MB je Aufruf an (als Base64 rund 37 MB Datei). Große PDFs werden vor dem Upload Seite für Seite verkleinert.
+const ZU_GROSS = 20e6, MAX_UPLOAD = 35e6;
+const PDFJS = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/";
+function pdfjsLaden() {
+  if (window.pdfjsLib) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const s = document.createElement("script"); s.src = PDFJS + "pdf.min.js";
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + "pdf.worker.min.js"; res(); };
+    s.onerror = () => { s.remove(); rej(new Error("Verkleinern nicht möglich, bitte Netz prüfen")); };
+    document.head.appendChild(s);
+  });
+}
+async function pdfVerkleinern(blob, melden) {
+  await pdfjsLaden();
+  const pdf = await window.pdfjsLib.getDocument({ data: await blob.arrayBuffer() }).promise;
+  try {
+    const { jsPDF } = window.jspdf; let doc = null;
+    for (let n = 1; n <= pdf.numPages; n++) {
+      melden("Verkleinert Seite " + n + " von " + pdf.numPages);
+      const seite = await pdf.getPage(n), v = seite.getViewport({ scale: 1 });
+      const sicht = seite.getViewport({ scale: 2000 / Math.max(v.width, v.height) });
+      const c = document.createElement("canvas"); c.width = Math.round(sicht.width); c.height = Math.round(sicht.height);
+      await seite.render({ canvasContext: c.getContext("2d"), viewport: sicht, intent: "print" }).promise;
+      const bild = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.75));
+      c.width = c.height = 0; seite.cleanup();
+      const ori = v.width > v.height ? "l" : "p";
+      if (!doc) doc = new jsPDF({ orientation: ori, unit: "pt", format: [v.width, v.height], compress: true });
+      else doc.addPage([v.width, v.height], ori);
+      doc.addImage(new Uint8Array(await bild.arrayBuffer()), "JPEG", 0, 0, v.width, v.height);
+    }
+    return doc.output("blob");
+  } finally { pdf.destroy(); }
+}
+
 async function hochladen() {
   if (laeuft) return; laeuft = true;
   try {
-    const items = await queue.all();
+    const items = (await queue.all()).sort((a, b) => a.blob.size - b.blob.size);  // Kleine zuerst, ein großer hält sie nicht auf
     if (!items.length || !navigator.onLine || !backend.verbunden()) return;
     versuch = "Verbindung wird geprüft …"; zeichneStatus();
     try { await backend.rufen({ action: "test" }, 20000); }
@@ -356,9 +390,16 @@ async function hochladen() {
       const zeigen = () => { versuch = "Lädt " + (i + 1) + " von " + items.length + " (" + Math.round((Date.now() - start) / 1000) + " s)"; $("queueInfo").textContent = versuch; };
       zeigen(); const takt = setInterval(zeigen, 1000);
       try {
-        const data = await mitZeitlimit(blobToBase64(it.blob), 20000, "Datei auf dem Handy nicht lesbar");
+        let blob = it.blob;
+        if (blob.size > ZU_GROSS && /pdf/i.test(blob.type || it.name)) {
+          clearInterval(takt);
+          blob = await mitZeitlimit(pdfVerkleinern(blob, (t) => { versuch = t; $("queueInfo").textContent = t; }), 300000, "Verkleinern dauert zu lange");
+          versuch = "Lädt den verkleinerten Beleg hoch"; $("queueInfo").textContent = versuch;
+        }
+        if (blob.size > MAX_UPLOAD) throw new Error("Datei zu groß (" + Math.round(blob.size / 1e6) + " MB)");
+        const data = await mitZeitlimit(blobToBase64(blob), 20000, "Datei auf dem Handy nicht lesbar");
         await backend.rufen({ action: "hochladen", ordner: it.ordner, name: it.name, meta: it.meta || null,
-          mime: it.blob.type || "application/pdf", data }, 120000);
+          mime: blob.type || "application/pdf", data }, 120000);
         await queue.remove(it.id); delete uploadFehler[it.id];
         const log = store.get("log", []); log.unshift({ name: it.name, ziel: it.ziel, zeit: Date.now() });
         store.set("log", log.slice(0, 8));

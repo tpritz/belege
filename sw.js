@@ -1,6 +1,6 @@
 // Service Worker: App offline verfügbar machen und geteilte Dateien annehmen.
-const CACHE = "belege-v5";
-const DATEIEN = ["./", "index.html", "app.js?v=5", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png",
+const CACHE = "belege-v6";
+const DATEIEN = ["./", "index.html", "app.js?v=6", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png",
   "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"];
 
 self.addEventListener("install", (e) => {
